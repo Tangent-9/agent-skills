@@ -91,6 +91,8 @@ re-consent before that version reaches them, so ask for what the code uses today
 | `workflows.create` | the app may create workflows |
 | `storage` | per-app key-value storage, with a quota |
 | `files` | the backend may keep uploaded files in TINA with `tina.api.files`, per app and tenant. Checked against the published manifest, not each person's grant. Adding it to a live app sends its subscribers through re-consent once |
+| `ai.completions` | model calls billed to the person's workspace: `tina.ai.chat()` from the page, `tina.api.ai.chat` with `onBehalfOf` from the backend. Sensitive |
+| `ai.knowledge` | the app's own documents, searched by meaning: `tina.knowledge` from the page, `tina.api.knowledge` with `onBehalfOf` from the backend. One store per app per workspace, which the app's agent also uses. Billed like `ai.completions`. Sensitive |
 | `events` | the page may send its own analytics events with `tina.emit()`. Listening with `useAppEvent` needs no scope |
 | `tools.invoke` | the app's interface may call its declared tools. Required whenever `tools` is non-empty |
 
