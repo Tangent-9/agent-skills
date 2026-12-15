@@ -97,6 +97,7 @@ re-consent before that version reaches them, so ask for what the code uses today
 | `files` | the backend may keep uploaded files in TINA with `tina.api.files`, per app and tenant. Checked against the published manifest, not each person's grant. Adding it to a live app sends its subscribers through re-consent once |
 | `ai.completions` | model calls billed to the person's workspace: `tina.ai.chat()` from the page, `tina.api.ai.chat` with `onBehalfOf` from the backend. Sensitive |
 | `ai.personal_data` | skips TINA's default personal-data input check on the app's agent turns and its `ai.chat` calls, which otherwise refuses a conversation holding an ID number, a passport number or contact details. For apps that keep a person's documents. Output checks still run. Sensitive, and flagged at consent |
+| `connectors.personal` | the app's agents may use the person's own Gmail, Google Calendar or Microsoft 365 connector in TINA, only the ones and tools their `connectors` list. The consent screen lists each connector and tool. Sensitive, and flagged at consent |
 | `ai.knowledge` | the app's own documents, searched by meaning: `tina.knowledge` from the page, `tina.api.knowledge` with `onBehalfOf` from the backend. One store per app per workspace, which the app's agent also uses. Billed like `ai.completions`. Sensitive |
 | `events` | the page may send its own analytics events with `tina.emit()`. Listening with `useAppEvent` needs no scope |
 | `tools.invoke` | the app's interface may call its declared tools. Required whenever `tools` is non-empty |
@@ -110,7 +111,25 @@ Each entry has a `key` unique within its own list (`chat_cards` use `type` inste
 validation rejects duplicates.
 
 - **`agents`** (max 16): `key`, `name`, `persona`, `instructions`, `skills`, `rules`, `mcp`,
-  `model`, `share`. Anything in `mcp` must name a server this manifest declares.
+  `model`, `connectors`, `share`. Anything in `mcp` must name a server this manifest declares.
+  - `connectors`: the person's own TINA connectors the agent may use, each
+    `{ "id", "tools"? }`. `id` is one of `gmail`, `gcal` (Google Calendar) or `m365`
+    (Microsoft 365 mail and calendar), each at most once. `tools` lists exact tool names, as
+    Settings → Connectors shows them; leave it out for every tool. Needs the
+    `connectors.personal` scope. The agent reaches only the acting person's own connector,
+    never another member's or a workspace-wide one, and nothing binds until the person
+    grants the scope. Adding a connector or a tool, or dropping a `tools` list, in a later
+    version makes subscribers consent again even with the same scopes; removing one applies
+    at once. A person who has not connected one is told in the chat to connect it in
+    Settings. Prefer this to bundling a Gmail, Calendar or Microsoft 365 server in
+    `mcp_servers`: people would sign in twice, and Microsoft 365 has no public MCP server.
+
+    ```json
+    "connectors": [
+      { "id": "gmail", "tools": ["search_threads", "get_thread"] },
+      { "id": "gcal" }
+    ]
+    ```
   - `model`: the model the agent runs on. Leave it out, or set `"auto"`, and TINA picks.
     Otherwise give a gateway id such as `"anthropic:claude-sonnet-5"`. Submit refuses an id
     the platform cannot serve (`app.agent_model_unavailable`, on field `agents.<n>.model`).
@@ -163,7 +182,10 @@ validation rejects duplicates.
   A workspace can also let the app's agent use one of its own connectors, or a workspace
   agent use the app's connector, by ticking it under "Other agents" on the connector's
   Scope & tools screen. That is the workspace's setting, not the manifest's, so do not rely
-  on it.
+  on it. A tick and an agent's `connectors` entry each grant access on their own, and a tick
+  reaches every tool enabled on that connector, past the manifest's `tools` list. Once a
+  person consents to `connectors.personal`, the app's agent shows ticked and locked under
+  "Other agents" on that person's connector.
 - **`tools`** (max 64): operations the app's interface may invoke, each naming a `tool` on
   one declared `mcp` server. `consequential: true` makes the workspace ask the person to
   confirm before the call runs. Set it on anything that spends, sends or deletes.
@@ -287,6 +309,9 @@ of its super admins lists `app.super_admin.granted` and `app.super_admin.revoked
 - At most one default role and one default module.
 - An `mcp_servers` entry with `tina_identity` auth requires `user.context` and `tenant.identity`.
 - `user.email` requires `user.context`.
+- An agent's `connectors` names `gmail`, `gcal` or `m365` (any other id fails), each once,
+  and needs the `connectors.personal` scope. The scope needs at least one agent that
+  declares connectors, and an agent with `share: "partner"` cannot declare them.
 - An `approval_defaults` entry names one exact tool, at most once per server, and never a
   tool `tools` marks `consequential` on that server.
 - A plan with `seat_brackets` has `pricing_model: "seat_bracket"`, and the reverse. Brackets

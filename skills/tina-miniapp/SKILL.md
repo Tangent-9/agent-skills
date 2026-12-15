@@ -1,6 +1,6 @@
 ---
 name: tina-miniapp
-description: Build a TINA mini app end to end. Scaffold it, write its tina-miniapp.json manifest, wire the browser SDK and the app's own backend and MCP server, run it locally in the sandbox, deploy the page and backend to TINA's own hosting (Lambda or a container, either with its own Postgres database, and a container with a disk) or host them on the partner's own server, then check and submit it. Use this whenever someone wants to build, extend, debug, test, deploy, migrate or ship an app for the TINA workspace, or is working in a project that has a tina-miniapp.json, or mentions tina-miniapp.json, @tangent-9/miniapps-sdk, create-tina-miniapp, tina-miniapp login, apps create, link, deploy, env or url, tina-sandbox, a hosting block, embed_url, hosting.backend, hosting.database, DATABASE_URL, migrations, tina-miniapp db, tina.api.files or storing uploaded files, tina.knowledge or searching the app's own documents, super admins, launch_mode or a console view, app scopes, plans and seats, lifecycle hooks, approval previews or approval_defaults, Open in app links, a tina_identity MCP server, a mini app agent, or an app that gets framed by TINA. Reach for it even when the request says "an app for TINA", "put my app on TINA", "move my app off my own server", "host it ourselves" or names a template instead of saying "mini app".
+description: Build a TINA mini app end to end. Scaffold it, write its tina-miniapp.json manifest, wire the browser SDK and the app's own backend and MCP server, run it locally in the sandbox, deploy the page and backend to TINA's own hosting (Lambda or a container, either with its own Postgres database, and a container with a disk) or host them on the partner's own server, then check and submit it. Use this whenever someone wants to build, extend, debug, test, deploy, migrate or ship an app for the TINA workspace, or is working in a project that has a tina-miniapp.json, or mentions tina-miniapp.json, @tangent-9/miniapps-sdk, create-tina-miniapp, tina-miniapp login, apps create, link, deploy, env or url, tina-sandbox, a hosting block, embed_url, hosting.backend, hosting.database, DATABASE_URL, migrations, tina-miniapp db, tina.api.files or storing uploaded files, tina.knowledge or searching the app's own documents, super admins, launch_mode or a console view, app scopes, plans and seats, lifecycle hooks, approval previews or approval_defaults, Open in app links, an agent using the person's own Gmail, Google Calendar or Microsoft 365 (agents[].connectors, connectors.personal), a tina_identity MCP server, a mini app agent, or an app that gets framed by TINA. Reach for it even when the request says "an app for TINA", "put my app on TINA", "move my app off my own server", "host it ourselves" or names a template instead of saying "mini app".
 ---
 
 # Build a TINA mini app
@@ -570,11 +570,36 @@ app on that module, and the page reads the path from `tina.initialPath`, or from
 loads, so check the record exists and that this person may see it. A preview tool can
 return `open_in_app` with the same fields to put the button on the approval card.
 
+**Use the person's own Gmail, Calendar or Microsoft 365 rather than bundling a server.**
+An agent's `connectors` lists the accounts a person already connected in TINA, under the
+`connectors.personal` scope:
+
+```json
+{ "id": "gmail", "tools": ["search_threads", "get_thread"] }
+```
+
+`id` is `gmail`, `gcal` or `m365`, and nothing else. `tools` narrows it to exact tool names;
+leave it out for every tool. The agent reaches only the acting person's own connector, the
+one they added for themselves, never another member's or one an admin added for the whole
+workspace. Bundling an `oauth2` server for the same service makes people sign in twice, and
+Microsoft 365 has no public MCP server to bundle at all. Bundle one only for a service not on
+that list.
+
+The consent screen lists each connector and tool. A later version that adds a connector or a
+tool, or drops a `tools` list, makes subscribers consent again even when the scopes are the
+same, and until they do the agent keeps what they agreed to. Removing one takes effect at
+once. A person who has not connected a declared connector is told in the chat to connect it
+in Settings, and the agent is told too. Tools that ask before running still ask.
+
 **Do not build on another workspace's connectors.** Whoever manages a connector can tick
 the app's agent under "Other agents" on its Scope & tools screen, and can likewise tick a
 workspace agent on the app's own connector. That is the workspace's choice, made per
-connector, and the manifest cannot ask for it. An app agent works with the servers its
-manifest declares, and treats anything more as absent.
+connector, and the manifest cannot ask for it. A tick and a declared `connectors` entry each
+grant access on their own, and a tick reaches every tool enabled on that connector, past the
+manifest's `tools` list. Once a person consents to `connectors.personal`, the app's agent
+shows ticked and locked under "Other agents" on that person's connector; they revoke the
+scope to take it back. Build the agent around the servers and connectors its manifest
+declares, and treat anything more as absent.
 
 **Answer the registration challenge first.** At submit and again at publish TINA sends a
 challenge to `hooks.url`. A plain 200 fails. Echo the nonce before any of the app's logic:
