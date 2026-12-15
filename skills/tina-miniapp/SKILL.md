@@ -1,6 +1,6 @@
 ---
 name: tina-miniapp
-description: Build a TINA mini app end to end. Scaffold it, write its tina-miniapp.json manifest, wire the browser SDK and the app's own backend and MCP server, run it locally in the sandbox, deploy the page and backend to TINA's own hosting (Lambda with its own Postgres database, or a container with a disk) or host them on the partner's own server, then check and submit it. Use this whenever someone wants to build, extend, debug, test, deploy, migrate or ship an app for the TINA workspace, or is working in a project that has a tina-miniapp.json, or mentions tina-miniapp.json, @tangent-9/miniapps-sdk, create-tina-miniapp, tina-miniapp login, apps create, link, deploy, env or url, tina-sandbox, a hosting block, embed_url, hosting.backend, hosting.database, DATABASE_URL, migrations, tina-miniapp db, tina.api.files or storing uploaded files, tina.knowledge or searching the app's own documents, super admins, launch_mode or a console view, app scopes and plans, lifecycle hooks, a tina_identity MCP server, a mini app agent, or an app that gets framed by TINA. Reach for it even when the request says "an app for TINA", "put my app on TINA", "move my app off my own server", "host it ourselves" or names a template instead of saying "mini app".
+description: Build a TINA mini app end to end. Scaffold it, write its tina-miniapp.json manifest, wire the browser SDK and the app's own backend and MCP server, run it locally in the sandbox, deploy the page and backend to TINA's own hosting (Lambda or a container, either with its own Postgres database, and a container with a disk) or host them on the partner's own server, then check and submit it. Use this whenever someone wants to build, extend, debug, test, deploy, migrate or ship an app for the TINA workspace, or is working in a project that has a tina-miniapp.json, or mentions tina-miniapp.json, @tangent-9/miniapps-sdk, create-tina-miniapp, tina-miniapp login, apps create, link, deploy, env or url, tina-sandbox, a hosting block, embed_url, hosting.backend, hosting.database, DATABASE_URL, migrations, tina-miniapp db, tina.api.files or storing uploaded files, tina.knowledge or searching the app's own documents, super admins, launch_mode or a console view, app scopes, plans and seats, lifecycle hooks, approval previews or approval_defaults, Open in app links, an agent using the person's own Gmail, Google Calendar or Microsoft 365 (agents[].connectors, connectors.personal), a tina_identity MCP server, a mini app agent, or an app that gets framed by TINA. Reach for it even when the request says "an app for TINA", "put my app on TINA", "move my app off my own server", "host it ourselves" or names a template instead of saying "mini app".
 ---
 
 # Build a TINA mini app
@@ -164,7 +164,7 @@ starts. A `lambda` backend with a SQLite file loses it, and each copy has its ow
 
 ### A database of its own
 
-A `lambda` backend can ask TINA for a Postgres database:
+A backend on either runtime can ask TINA for a Postgres database:
 
 ```json
 { "hosting": { "backend": {}, "database": { "migrations": "migrations" } } }
@@ -181,8 +181,11 @@ backend its `DATABASE_URL`. `TINA_ENVIRONMENT` says which one it got:
 They sit on separate servers, and draft code cannot reach the live one. The servers are
 private: only the app's backend reaches them. There is no command that prints the
 connection string, so a person cannot point a local client or a migration tool at the
-hosted database. `npx tina-miniapp db` shows which databases exist. A `container` cannot
-declare a database yet; it keeps using a `volume`.
+hosted database. `npx tina-miniapp db` shows which databases exist.
+
+A `container` with a database runs on two machines: one for draft deploys and one for the
+published version, so each reaches only its own database. That roughly doubles what the
+app's compute costs while both run. A `container` without a database keeps one machine.
 
 Connect with the SDK's database subpath and install `postgres` beside it:
 
@@ -290,8 +293,9 @@ make all of them before the first deploy:
 1. Replace `embed_url` with `hosting`: `frontend.dir` is the page's build output, and
    `backend` names the Dockerfile and the port the server listens on. A server that keeps a
    SQLite file or other local state is `runtime: "container"` with a `volume` at the
-   directory the file lives in. A `lambda` on Postgres can keep its own `DATABASE_URL`, or
-   declare `hosting.database` and move its schema into migration files. TINA starts it
+   directory the file lives in. A server on Postgres, on either runtime, can keep its own
+   `DATABASE_URL`, or declare `hosting.database` and move its schema into migration files. A
+   container that moves to `hosting.database` no longer needs the volume for its data. TINA starts it
    empty and nothing copies the old rows in. Uploads it kept on disk move to
    `tina.api.files`.
 2. Move every backend route the manifest names under `/api/` (hooks, MCP), keeping the old
@@ -542,6 +546,61 @@ server that reads the header itself must read the dashed name. A key of letters 
 digits has one name and avoids the question, and `validate` warns about any other.
 `tina_identity` requires `user.context` and `tenant.identity`.
 
+**A tool that is not `readOnly` asks the person first.** Two ways to shape that:
+
+- Give it an `approvalPreview` naming a `readOnly` tool on the same server. Before asking,
+  TINA calls that tool with the same arguments and draws what it returns, `{ summary?,
+  parameters?, open_in_app? }`, on the approval card. It has five seconds and 32 KB; a
+  failure leaves TINA's own summary on the card and the approval still happens. On another
+  MCP library, put the name in the tool's `_meta` in `tools/list` under
+  `app.tangent9/approval_preview`. `createMcpHandler` refuses to start with a preview that
+  is not a `readOnly` tool on its server.
+- List a tool in its server's `approval_defaults` in the manifest to run it without asking:
+  one exact tool name, `policy: "allow"` (the only value) and a `reason`. Reviewers see the
+  reason, and so does a tenant admin, whose own setting for the tool still wins. A tool the
+  server marks `destructiveHint: true` keeps asking whatever the manifest says, and a tool
+  `tools` marks `consequential` cannot be listed. Waive approval only on tools that spend,
+  send and delete nothing.
+
+**Give the person a way back into the app.** Return `withOpenInApp(output, { label, module?,
+path })` from a tool's `run`, and an "Open in {app} › {label}" button appears under the
+agent's reply. The model reads `output` as before and never sees the link. A click opens the
+app on that module, and the page reads the path from `tina.initialPath`, or from
+`useModule().params.path` under `<AppShell>`. `path` arrives as data, never as a URL TINA
+loads, so check the record exists and that this person may see it. A preview tool can
+return `open_in_app` with the same fields to put the button on the approval card.
+
+**Use the person's own Gmail, Calendar or Microsoft 365 rather than bundling a server.**
+An agent's `connectors` lists the accounts a person already connected in TINA, under the
+`connectors.personal` scope:
+
+```json
+{ "id": "gmail", "tools": ["search_threads", "get_thread"] }
+```
+
+`id` is `gmail`, `gcal` or `m365`, and nothing else. `tools` narrows it to exact tool names;
+leave it out for every tool. The agent reaches only the acting person's own connector, the
+one they added for themselves, never another member's or one an admin added for the whole
+workspace. Bundling an `oauth2` server for the same service makes people sign in twice, and
+Microsoft 365 has no public MCP server to bundle at all. Bundle one only for a service not on
+that list.
+
+The consent screen lists each connector and tool. A later version that adds a connector or a
+tool, or drops a `tools` list, makes subscribers consent again even when the scopes are the
+same, and until they do the agent keeps what they agreed to. Removing one takes effect at
+once. A person who has not connected a declared connector is told in the chat to connect it
+in Settings, and the agent is told too. Tools that ask before running still ask.
+
+**Do not build on another workspace's connectors.** Whoever manages a connector can tick
+the app's agent under "Other agents" on its Scope & tools screen, and can likewise tick a
+workspace agent on the app's own connector. That is the workspace's choice, made per
+connector, and the manifest cannot ask for it. A tick and a declared `connectors` entry each
+grant access on their own, and a tick reaches every tool enabled on that connector, past the
+manifest's `tools` list. Once a person consents to `connectors.personal`, the app's agent
+shows ticked and locked under "Other agents" on that person's connector; they revoke the
+scope to take it back. Build the agent around the servers and connectors its manifest
+declares, and treat anything more as absent.
+
 **Answer the registration challenge first.** At submit and again at publish TINA sends a
 challenge to `hooks.url`. A plain 200 fails. Echo the nonce before any of the app's logic:
 
@@ -606,6 +665,23 @@ claims in the assertion. It is sensitive. Match accounts on a verified address o
 key your own records on `sub`, since a person can change their address. `subscribers()`
 never returns addresses. The sandbox gives Sam a verified address and Alex an unverified
 one, so test both.
+
+**TINA does not enforce seats.** A plan's `pricing_model` decides what a workspace pays
+(`flat`, `per_seat`, or `seat_bracket` with `seat_brackets`), and nothing more: a workspace
+with 20 people assigned to 10 seats lets all 20 open the app. An app that sells seats
+decides what happens past the limit. The page reads the plan, seats bought and number
+assigned with `tina.subscription()`, and who is assigned with `tina.subscriptionUsers()`,
+both under the `subscription.seats` scope. The backend reads the same with the app
+credential, through `tina.api.subscriptions({ tenantId })` and `tina.api.tenantUsers(tenantId)`.
+List `subscription.seats_changed` in `hooks.events` to hear when who is assigned changes, and
+`subscription.plan_changed` to hear when the plan or the seats bought change.
+
+**An app that keeps a person's documents may need `ai.personal_data`.** By default TINA
+refuses any model call whose conversation holds an ID number, a passport number or contact
+details. That stops an app whose job is reading scanned IDs or receipts. The scope skips
+that one input check on the app's agent turns and its `ai.chat` calls. Output checks and
+any guardrail the workspace or the platform sets still run. It is sensitive and flagged at consent, so
+request it only when the app's purpose needs it.
 
 ## Super admins and the console
 
