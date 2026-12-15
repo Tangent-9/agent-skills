@@ -30,7 +30,10 @@ A screen comes from one of two fields, never both:
   | `runtime` | `lambda` | `lambda`, or `container` for a server that keeps state itself |
   | `volume.path` | none | `container` only: an absolute path for a disk that survives restarts and redeploys, not a system directory |
 
-  `hosting.database` gives the backend a Postgres database of its own, as `DATABASE_URL`:
+  `hosting.database` gives the backend a Postgres database of its own, as `DATABASE_URL`,
+  on either runtime. Draft deploys and the published version get separate databases. A
+  `container` backend gets a second machine for the published version, so each machine
+  reaches one database:
 
   | Field | Default | Meaning |
   | --- | --- | --- |
@@ -85,6 +88,7 @@ re-consent before that version reaches them, so ask for what the code uses today
 | `user.email` | the person's sign-in address and whether TINA verified it, in `context().user` and as `email` / `email_verified` in the identity assertion. Needs `user.context`. Sensitive |
 | `tenant.identity` | the tenant's id, in `context()` and as `tenant_id` in the identity assertion. Sensitive |
 | `tenant.roles` | the person's built-in tenant roles, as `tenant_roles` in the identity assertion. Sensitive |
+| `subscription.seats` | the workspace's plan, the seats bought and who is assigned (ids and the app's roles, never names), through `tina.subscription()` and `tina.subscriptionUsers()`, so the app can apply its own seat limit. TINA enforces none. Sensitive |
 | `ui.embed` | the app may draw a screen in the workspace |
 | `ui.chat_card` | the app may post cards into a chat |
 | `tasks.create` | the app may create tasks |
@@ -92,6 +96,7 @@ re-consent before that version reaches them, so ask for what the code uses today
 | `storage` | per-app key-value storage, with a quota |
 | `files` | the backend may keep uploaded files in TINA with `tina.api.files`, per app and tenant. Checked against the published manifest, not each person's grant. Adding it to a live app sends its subscribers through re-consent once |
 | `ai.completions` | model calls billed to the person's workspace: `tina.ai.chat()` from the page, `tina.api.ai.chat` with `onBehalfOf` from the backend. Sensitive |
+| `ai.personal_data` | skips TINA's default personal-data input check on the app's agent turns and its `ai.chat` calls, which otherwise refuses a conversation holding an ID number, a passport number or contact details. For apps that keep a person's documents. Output checks still run. Sensitive, and flagged at consent |
 | `ai.knowledge` | the app's own documents, searched by meaning: `tina.knowledge` from the page, `tina.api.knowledge` with `onBehalfOf` from the backend. One store per app per workspace, which the app's agent also uses. Billed like `ai.completions`. Sensitive |
 | `events` | the page may send its own analytics events with `tina.emit()`. Listening with `useAppEvent` needs no scope |
 | `tools.invoke` | the app's interface may call its declared tools. Required whenever `tools` is non-empty |
@@ -130,6 +135,35 @@ validation rejects duplicates.
   hosted backend, or on a self-hosted page that serves `/api/*` itself, its `url` is a path,
   such as `/api/mcp`. It requires the `user.context` and
   `tenant.identity` scopes, and consent to the live version is re-checked on every call.
+
+  `approval_defaults` (max 16) lists tools on that server that run without asking the
+  person. Each entry is one exact tool name with no wildcards, `policy: "allow"` (the only
+  value) and a `reason`, at most 200 characters, which reviewers and tenant admins see. It
+  is a default: a tenant admin's own setting for the tool wins, and a tool the server marks
+  `destructiveHint: true` keeps asking. An entry takes effect when its version publishes,
+  and dropping it in a later version takes the waiver back.
+
+  ```json
+  {
+    "key": "notes",
+    "url": "/api/mcp",
+    "auth": "tina_identity",
+    "approval_defaults": [
+      { "tool": "save_draft", "policy": "allow", "reason": "Saves a draft only the person sees." }
+    ]
+  }
+  ```
+
+  The rest of approval lives on the server, not here: a tool's `approvalPreview` in
+  `createMcpHandler` (or `_meta["app.tangent9/approval_preview"]` in `tools/list`) names
+  the `readOnly` tool TINA calls to draw the approval card, and `withOpenInApp` puts an
+  "Open in app" button under the reply. The page reads that button's path from
+  `tina.initialPath`, or `useModule().params.path` under `<AppShell>`.
+
+  A workspace can also let the app's agent use one of its own connectors, or a workspace
+  agent use the app's connector, by ticking it under "Other agents" on the connector's
+  Scope & tools screen. That is the workspace's setting, not the manifest's, so do not rely
+  on it.
 - **`tools`** (max 64): operations the app's interface may invoke, each naming a `tool` on
   one declared `mcp` server. `consequential: true` makes the workspace ask the person to
   confirm before the call runs. Set it on anything that spends, sends or deletes.
@@ -146,7 +180,35 @@ validation rejects duplicates.
 - **`notifications`** (max 16): the reasons the app may interrupt somebody, each one they
   can switch off.
 - **`plans`** (1 to 8): `key`, `price_cents`, optional `name`, `currency` (default `sgd`),
-  and `interval`: `month` (the default), `year` or `one_time`.
+  `interval`: `month` (the default), `year` or `one_time`, and `pricing_model`:
+
+  | `pricing_model` | Price |
+  | --- | --- |
+  | `flat` (default) | `price_cents` for the workspace, whatever its size |
+  | `per_seat` | `price_cents` for each seat bought |
+  | `seat_bracket` | the price of the bracket the seats bought fall in |
+
+  `seat_brackets` is required on `seat_bracket` and refused on the others: up to 16
+  `{ "up_to", "price_cents" }` entries rising in `up_to`, the last with `"up_to": null`.
+  Each bracket's `price_cents` is the whole price for that range, not a price per seat, and
+  the plan's own `price_cents` must equal the first bracket's.
+
+  ```json
+  {
+    "key": "team",
+    "price_cents": 4900,
+    "pricing_model": "seat_bracket",
+    "seat_brackets": [
+      { "up_to": 10, "price_cents": 4900 },
+      { "up_to": 50, "price_cents": 19900 },
+      { "up_to": null, "price_cents": 49900 }
+    ]
+  }
+  ```
+
+  Seats are billing only. TINA lets everyone assigned open the app, however many seats were
+  bought, so an app that limits use by seats reads them with `subscription.seats` and
+  decides for itself.
 
 ## `ui`
 
@@ -196,7 +258,10 @@ The three obligation events (`user.deletion_requested`, `tenant.offboarding`,
 `events` lists them. An app with no `hooks` block gets none, and the sandbox refuses to
 send them.
 
-Every other event arrives only when `events` lists it. An app that stores files and acts
+Every other event arrives only when `events` lists it. An app that applies its own seat
+limit lists `subscription.seats_changed` (who is assigned changed: `added_user_ids`,
+`removed_user_ids`, `seat_count`) and `subscription.plan_changed` (the plan or seats bought
+changed: `plan_key`, `purchased_seats`). An app that stores files and acts
 when their malware scan ends lists `file.scan_completed`. An app that keeps its own record
 of its super admins lists `app.super_admin.granted` and `app.super_admin.revoked`.
 
@@ -213,7 +278,7 @@ of its super admins lists `app.super_admin.granted` and `app.super_admin.revoked
 - `hosting.frontend.dir` stays inside the project (no `..`).
 - `hooks.url` or an `mcp_servers` `url` that is a path must be under `/api/`, and needs `hosting.backend`. A self-hosted page's paths reach the platform as full URLs on `embed_url`'s origin, resolved by the CLI.
 - `hosting.backend.volume` needs `runtime: "container"`.
-- `hosting.database` needs `hosting.backend`, and is refused with `runtime: "container"`.
+- `hosting.database` needs `hosting.backend`, on either runtime.
 - `hosting.database.migrations` stays inside the project (no `..`).
 - `legal.data_region` is refused when TINA runs the whole app, and required (by `validate`
   and submit, not the schema) when any part runs on the developer's servers.
@@ -222,4 +287,8 @@ of its super admins lists `app.super_admin.granted` and `app.super_admin.revoked
 - At most one default role and one default module.
 - An `mcp_servers` entry with `tina_identity` auth requires `user.context` and `tenant.identity`.
 - `user.email` requires `user.context`.
+- An `approval_defaults` entry names one exact tool, at most once per server, and never a
+  tool `tools` marks `consequential` on that server.
+- A plan with `seat_brackets` has `pricing_model: "seat_bracket"`, and the reverse. Brackets
+  rise, only the last is `null`, and `price_cents` equals the first bracket's.
 - No screen means at least one agent.
