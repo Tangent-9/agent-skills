@@ -1,6 +1,6 @@
 ---
 name: tina-miniapp
-description: Build a TINA mini app end to end. Scaffold it, write its tina-miniapp.json manifest, wire the browser SDK and the app's own backend and MCP server, run it locally in the sandbox, deploy the page and backend to TINA's own hosting (Lambda with its own Postgres database, or a container with a disk) or host them on the partner's own server, then check and submit it. Use this whenever someone wants to build, extend, debug, test, deploy, migrate or ship an app for the TINA workspace, or is working in a project that has a tina-miniapp.json, or mentions tina-miniapp.json, @tangent-9/miniapps-sdk, create-tina-miniapp, tina-miniapp login, apps create, link, deploy, env or url, tina-sandbox, a hosting block, embed_url, hosting.backend, hosting.database, DATABASE_URL, migrations, tina-miniapp db, tina.api.files or storing uploaded files, super admins, launch_mode or a console view, app scopes and plans, lifecycle hooks, a tina_identity MCP server, a mini app agent, or an app that gets framed by TINA. Reach for it even when the request says "an app for TINA", "put my app on TINA", "move my app off my own server", "host it ourselves" or names a template instead of saying "mini app".
+description: Build a TINA mini app end to end. Scaffold it, write its tina-miniapp.json manifest, wire the browser SDK and the app's own backend and MCP server, run it locally in the sandbox, deploy the page and backend to TINA's own hosting (Lambda with its own Postgres database, or a container with a disk) or host them on the partner's own server, then check and submit it. Use this whenever someone wants to build, extend, debug, test, deploy, migrate or ship an app for the TINA workspace, or is working in a project that has a tina-miniapp.json, or mentions tina-miniapp.json, @tangent-9/miniapps-sdk, create-tina-miniapp, tina-miniapp login, apps create, link, deploy, env or url, tina-sandbox, a hosting block, embed_url, hosting.backend, hosting.database, DATABASE_URL, migrations, tina-miniapp db, tina.api.files or storing uploaded files, tina.knowledge or searching the app's own documents, super admins, launch_mode or a console view, app scopes and plans, lifecycle hooks, a tina_identity MCP server, a mini app agent, or an app that gets framed by TINA. Reach for it even when the request says "an app for TINA", "put my app on TINA", "move my app off my own server", "host it ourselves" or names a template instead of saying "mini app".
 ---
 
 # Build a TINA mini app
@@ -373,7 +373,8 @@ Use it for what is hard to reach on a real workspace:
 The sandbox refuses what TINA refuses, with the same error codes, so treat a refusal there
 as a bug in the app. `tina-sandbox.json` beside the manifest overrides the fixtures: the
 people, canned tool answers, starting storage and how `tina.api.files` behaves (its `files`
-block, under "Storing uploads").
+block, under "Storing uploads"). It keeps `tina.knowledge` documents in memory and ranks
+them by matching words, so test the flow there and judge search quality on TINA.
 
 It stands in for the workspace but is not it. Its key is not TINA's, and `doctor` against
 the running app is still the check for framing headers.
@@ -862,6 +863,50 @@ scanner and limits behave:
 When a scan ends the sandbox sends `file.scan_completed` to the backend, as TINA does, and
 only when `hooks.events` lists it.
 
+## Keeping documents for search
+
+When the app needs to find passages by meaning (a policy handbook, past answers, product
+notes), keep them in TINA with `tina.knowledge` and the `ai.knowledge` scope. Do not run a
+vector database in the backend, and do not call an embeddings API on the partner's own key:
+TINA counts, caps and bills the workspace's AI spend only through these calls.
+
+Each app has one store per workspace, named `app:<appId>`, shared by everyone there who
+uses the app. The first document creates it, and a search before that returns no results.
+The app's agent searches and adds to the same store in chat. Neither the app nor its agent
+reaches the workspace's own documents or another app's, so do not promise "search your
+company's files" from a mini app.
+
+```ts
+// From the page (check tina.supports("knowledge") first)
+await tina.knowledge.addDocument({ title: "Leave policy", text: policyMarkdown });
+const { results } = await tina.knowledge.search({ query: "annual leave", topK: 5 });
+// results: [{ title, text, score, document_id }]
+
+// From the backend, for the person whose identity token the page sent
+await tina.api.knowledge.addDocument({
+  onBehalfOf: bearerToken,
+  title: "Handbook.pdf",
+  contentBase64,
+  contentType: "application/pdf",
+});
+```
+
+A document is one of `text`, `contentBase64` with `contentType`, or a public `fileUrl`. TINA
+reads text formats and PDFs with a text layer, up to 20 MB. `topK` is 1 to 20, default 5.
+Add documents the backend vouches for from the backend, as with `tina.api.ai.chat`.
+
+Every search and every document costs embeddings, billed to the person's workspace as the
+app's AI usage. The workspace's AI switch for the app, its monthly cap and the per-person
+rate apply, with the same errors as `ai.completions`. Two more:
+
+| Code | Means | Do |
+| --- | --- | --- |
+| `knowledge.unavailable` | the workspace turned knowledge off, or its access list leaves this person out | say a workspace admin controls it, and keep the rest of the app working |
+| `knowledge.rejected` | TINA could not read the document | say which document, and ask for a text or PDF version |
+
+Like any new scope, adding `ai.knowledge` to a live app sends its subscribers through
+re-consent once.
+
 ## Before saying it is done
 
 - `npx tina-miniapp validate` passes with no warnings that matter.
@@ -887,6 +932,8 @@ only when `hooks.events` lists it.
   migrate`, the deploy output lists them as applied, and no file that already ran was
   edited. Say that the live database only migrates when a reviewer approves.
 - Every scope in the manifest is one the code actually uses.
+- Documents the app searches go through `tina.knowledge`, not a vector store or embeddings
+  key of the partner's own.
 - If the app gives super admins anything, the backend checks `super_admin` on the assertion,
   not the page. If it has a console, the sandbox opened it and no screen in it called
   anything but the backend, `context()` and `identity()`.
