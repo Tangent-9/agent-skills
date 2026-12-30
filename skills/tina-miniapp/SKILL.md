@@ -509,9 +509,29 @@ import { createTina } from "@tangent-9/miniapps-sdk/server";
 const tina = createTina({ appId: process.env.TINA_APP_ID!, issuer: process.env.TINA_ISSUER! });
 ```
 
-Add `credential: process.env.TINA_APP_CREDENTIAL` (a `tinaak_…` a platform admin issues)
-only when the backend calls TINA back: `tina.api.notify()` under a declared `notifications`
-category, `tina.api.subscribers()`, or `tina.api.files`. Verifying needs no credential.
+Add `credential` only when the backend calls TINA back: `tina.api.notify()` under a declared
+`notifications` category, `tina.api.subscribers()`, or `tina.api.files`. Verifying needs no
+credential.
+
+```ts
+credential: process.env.APP_CREDENTIAL ?? process.env.TINA_APP_CREDENTIAL,
+```
+
+**Getting the app credential.** It is a `tinaak_…` that names one app. A Partner Admin asks
+for it on the app's App credential tab in the partner portal and says where the backend runs.
+A platform admin approves.
+
+- **On TINA:** nobody copies a secret. The next `npx tina-miniapp deploy` after approval sets
+  `APP_CREDENTIAL`, replacing one set with `tina-miniapp env set`. Until that deploy the
+  backend does not have it.
+- **On your own server:** collect it on the same tab once it is approved. It is shown once.
+  Store it as `APP_CREDENTIAL` in your host's secrets.
+
+`dev --sandbox` sets a sandbox credential. CLI versions before this flow set only
+`TINA_APP_CREDENTIAL`, which is why the line above reads both. Never reuse another app's
+credential. TINA takes the app from the credential, so notifications, files and subscriber
+lists would be the other app's. TINA refuses the credential with `auth.forbidden` until the
+app is published.
 
 **Give the app's agent tools with an MCP server of its own.** Declare it with
 `auth: "tina_identity"` and serve it with `createMcpHandler`. TINA signs the person the
@@ -829,9 +849,8 @@ accept. Add it in the version that first stores a file. TINA checks the scope ag
 published manifest, not against each person's grant, because the files belong to the
 workspace's use of the app and a job has no person to ask.
 
-`tina.api.files` calls TINA back, so `createTina` needs the app credential. On a hosted
-backend `tina-miniapp env` refuses `TINA_*` names, so store the `tinaak_…` under another
-name (`npx tina-miniapp env set APP_CREDENTIAL …`) and pass that as `credential`.
+`tina.api.files` calls TINA back, so `createTina` needs the app credential. See "Getting
+the app credential" under "Writing the backend".
 
 **Say whose files they are before anything else.**
 
